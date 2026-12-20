@@ -21,9 +21,9 @@ button{background:#214a49;color:white;border:1px solid #ffffff40;padding:8px;bor
 #lock:empty{display:none}strong{background:#ac2341;padding:16px 26px;border-radius:15px;font-size:22px}
 dialog{background:#113b39;color:white;border:1px solid #82baab;border-radius:16px;max-width:min(90%,420px);line-height:1.9}dialog::backdrop{background:#0009}
 </style>
-<header><div>FAST <b>CARD</b></div><time id="clock">05:00</time><button onclick="help.showModal()">遊び方</button></header>
+<header><div>FAST <b>CARD</b></div><time id="clock">05:00</time><button id="rules">遊び方</button></header>
 <div id="board"></div><div id="note"></div><div id="lock"></div>
-<dialog id="help">中央左の山札を押して1枚公開。相手がめくった札も早い者勝ち！<p>場札は赤黒交互に降順。空列はKから。タップで自動移動、ドラッグで列を指定。連続した列はまとめて動かせます。</p>ダブルタップで同じマークのAからKまで組札へ。戻せません。自分の場札・組札と同じ公開札に触れると3秒停止。<p>先に4組完成で勝利。5分後は組札の枚数で判定。同数は引き分け。</p><button onclick="help.close()">閉じる</button></dialog>
+<dialog id="help">中央左の山札を押して1枚公開。相手がめくった札も早い者勝ち！<p>場札は赤黒交互に降順。空列はKから。タップで自動移動、ドラッグで列を指定。連続した列はまとめて動かせます。</p>ダブルタップで同じマークのAからKまで組札へ。戻せません。自分の場札・組札と同じ公開札に触れると3秒停止。<p>先に4組完成で勝利。5分後は組札の枚数で判定。同数は引き分け。</p><button id="dismiss">閉じる</button></dialog>
 <script>
 const suit=c=>c>>4, rank=c=>c%16
 function shuffle(a){
@@ -142,8 +142,13 @@ function render(){
  ${p.f.map((r,i)=>'<div class="slot">'+(r?card(i*16+r,-3,0):marks[i])+'</div>').join('')}</div>
  <div class="line">${s.me<0?'PLAYER 1':'YOU'} <b>${score(p)} / 52</b></div>${columns(p,false)}`
  $('note').innerHTML=s.result===null?(s.me<0?'観戦中':'タップで移動　•　ダブルタップで組札へ'):
- (s.result===2?'引き分け':s.me<0?'PLAYER '+(s.result+1)+' WIN':s.result===s.me?'勝利！':'敗北')+(port?'　コメントで再参加':'　<button onclick="restart()">もう一度</button>')
+ (s.result===2?'引き分け':s.me<0?'PLAYER '+(s.result+1)+' WIN':s.result===s.me?'勝利！':'敗北')+(port?'　コメントで再参加':'　<button id="again">もう一度</button>')
 }
+document.addEventListener('click',e=>{
+ if(e.target.id==='rules')$('help').showModal()
+ if(e.target.id==='dismiss')$('help').close()
+ if(e.target.id==='again'&&!port)restart()
+})
 function restart(){local=game(Date.now());prev='';lastTap=null;sync()}
 function sync(){s=view(local,0,Date.now());render()}
 function send(action){
