@@ -1,0 +1,122 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FAST CARD</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:740px;background:radial-gradient(ellipse at 60% 40%,#134b45,#081e25 85%);min-height:100vh;color:#f1fbef;font:600 14px system-ui;padding:12px;user-select:none;-webkit-user-select:none}
+header,.row,.line{display:flex;align-items:center;justify-content:space-between;gap:5px}
+header{padding:5px 0 14px;font:italic 900 23px Arial;letter-spacing:-1px}b,time{color:#ffd785}time{font:700 19px monospace}
+button{background:#214a49;color:white;border:1px solid #ffffff40;padding:8px;border-radius:9px}
+.line{font-size:12px;letter-spacing:1px;margin:9px 0;color:#a8dcd0}
+.row{align-items:start}.col,.slot,.card{border-radius:6px}.col,.slot{flex:1;min-width:0;aspect-ratio: .72;background:#031b2066;box-shadow:inset 0 0 0 1px #ffffff25;text-align:center}
+.card,.slot{aspect-ratio:.72;display:grid;place-items:center;position:relative;touch-action:none;cursor:pointer}
+.card{background:linear-gradient(145deg,white,#efece1);color:#112433;box-shadow:0 2px 4px #04132088,inset 0 0 0 1px #0002;font:bold clamp(14px,4vw,26px) Arial;width:100%}
+.card span{position:absolute;top:3%;left:6%}.card i{font:normal clamp(23px,6vw,46px) serif;margin-top:24%}
+.red{color:#d02f49}.col .card:not(:last-child){height:clamp(21px,5.6vw,34px);aspect-ratio:auto;border-radius:6px 6px 0 0}.col .card:not(:last-child) i{display:none}
+.col{aspect-ratio:auto;min-height:clamp(58px,17vw,134px)}#mid{margin:15px 0;padding:12px 0;border-block:1px solid #95edce42;display:grid;grid-template-columns:repeat(7,1fr);gap:5px;align-items:center}
+#deck{background:repeating-linear-gradient(45deg,#164a58 0 4px,#256775 4px 6px);border:3px double #96e6d5;font-size:19px}
+#deck em{background:#0b2e35;padding:3px;border-radius:5px;font-style:normal}
+#opp .card{font-size:clamp(11px,3vw,18px);height:clamp(15px,4vw,22px);aspect-ratio:auto;cursor:default;touch-action:auto}
+#opp .col{aspect-ratio:auto;min-height:20px}#opp i{display:none}
+#note{color:#ffd785;text-align:center;padding:12px;font-size:13px}
+#lock{position:fixed;inset:0;pointer-events:none;box-shadow:inset 0 0 35px #f24;display:grid;place-items:center}
+#lock:empty{display:none}strong{background:#ac2341;padding:16px 26px;border-radius:15px;font-size:22px}
+dialog{background:#113b39;color:white;border:1px solid #82baab;border-radius:16px;max-width:min(90%,420px);line-height:1.9}dialog::backdrop{background:#0009}
+</style>
+<header><div>FAST <b>CARD</b></div><time id="clock">05:00</time><button onclick="help.showModal()">遊び方</button></header>
+<div id="board"></div><div id="note"></div><div id="lock"></div>
+<dialog id="help">中央左の山札を押して1枚公開。相手がめくった札も早い者勝ち！<p>場札は赤黒交互に降順。空列はKから。タップで自動移動、ドラッグで列を指定。連続した列はまとめて動かせます。</p>ダブルタップで同じマークのAからKまで組札へ。戻せません。自分の場札・組札と同じ公開札に触れると3秒停止。<p>先に4組完成で勝利。5分後は組札の枚数で判定。同数は引き分け。</p><button onclick="help.close()">閉じる</button></dialog>
+<script>
+/*ENGINE*/
+const $=id=>document.getElementById(id), marks='♠♥♣♦'
+const label=c=>' A23456789TJQK'[rank(c)].replace('T','10')+marks[suit(c)]
+const card=(c,j,k)=>`<div class="card ${suit(c)%2?'red':''}" data-j="${j}" data-k="${k}" data-c="${c}"><span>${label(c)}</span><i>${marks[suit(c)]}</i></div>`
+const columns=(p,other)=>'<div class="row">'+p.cols.map((a,j)=>`<div class="col" ${other?'':'data-col='+j}>${a.map((c,k)=>card(c,other?-3:j,k)).join('')}</div>`).join('')+'</div>'
+const score=p=>p.f.reduce((a,b)=>a+b)
+let local=game(Date.now()),s,port,key,waiting,offset=0,prev='',touch,lastTap,ghost,ctx
+function sound(bad){
+ try{ctx??=new AudioContext();const o=ctx.createOscillator(),a=ctx.createGain()
+ o.type=bad?'sawtooth':'sine';o.frequency.value=bad?122:720
+ a.gain.value=.045;a.gain.exponentialRampToValueAtTime(.001,ctx.currentTime+(bad?.35:.09))
+ o.connect(a).connect(ctx.destination);o.start();o.stop(ctx.currentTime+.36)}catch{}
+}
+function render(){
+ const t=Date.now()+offset
+ if(!s){$('lock').innerHTML='';$('board').innerHTML='';prev='';$('note').textContent=waiting?'対戦相手を待っています • c で取消':'コメントで s 参加 ／ sc CPU戦 ／ sh 対人戦';return}
+ const p=s.players[Math.max(0,s.me)],q=s.players[s.me===1?0:1]
+ const sec=Math.max(0,Math.ceil((s.end-t)/1000))
+ $('clock').textContent=[Math.floor(sec/60),sec%60].map(x=>String(x).padStart(2,'0')).join(':')
+ const frozen=p.lock>t&&s.me>=0&&s.result===null
+ if(frozen&&!$('lock').textContent)sound(true)
+ $('lock').innerHTML=frozen?'<strong>お手つき！ '+((p.lock-t)/1000).toFixed(1)+'</strong>':''
+ const sig=[key,s.v,p.rev,q.rev,s.me,s.result,q.lock>t,t<s.next].join('/')
+ if(prev===sig)return
+ prev=sig
+ $('board').innerHTML=`<div class="line">${port?'PLAYER '+(s.me===1?1:2):'CPU'}　${q.lock>t?'お手つき':''}<div>${q.f.map((r,i)=>marks[i]+('–A23456789TJQK'[r].replace('T','10'))).join('　')}　 ${score(q)}/52</div></div>
+ <div id="opp">${columns(q,true)}</div>
+ <div id="mid"><div id="deck" class="slot" style="opacity:${t<s.next?.55:1}"><em>${s.left}</em></div><div class="slot" id="face">${s.card?card(s.card,-1,0):'＋'}</div><div></div>
+ ${p.f.map((r,i)=>'<div class="slot">'+(r?card(i*16+r,-3,0):marks[i])+'</div>').join('')}</div>
+ <div class="line">${s.me<0?'PLAYER 1':'YOU'} <b>${score(p)} / 52</b></div>${columns(p,false)}`
+ $('note').innerHTML=s.result===null?(s.me<0?'観戦中':'タップで移動　•　ダブルタップで組札へ'):
+ (s.result===2?'引き分け':s.me<0?'PLAYER '+(s.result+1)+' WIN':s.result===s.me?'勝利！':'敗北')+(port?'　コメントで再参加':'　<button onclick="restart()">もう一度</button>')
+}
+function restart(){local=game(Date.now());prev='';lastTap=null;sync()}
+function sync(){s=view(local,0,Date.now());render()}
+function send(action){
+ if(port)port.postMessage({key,action})
+ else{if(play(local,0,action,Date.now()))sound(false);sync()}
+}
+function move(a,to){send({op:'move',from:a.j,at:a.k,v:a.v,rev:a.rev,to})}
+document.addEventListener('pointerdown',e=>{
+ if(!s||s.me<0||s.result!==null||touch||e.button!==0||$('help').open)return
+ const p=s.players[s.me],x=e.clientX,y=e.clientY,t=performance.now()
+ if(p.lock>Date.now()+offset)return
+ if(lastTap&&t-lastTap.t<310&&Math.hypot(x-lastTap.x,y-lastTap.y)<22){
+  const a=lastTap;lastTap=null
+  send({op:'follow',card:a.c,from:a.j,v:a.v,rev:a.rev})
+  return
+ }
+ lastTap=null
+ if(e.target.closest('#deck'))return send({op:'flip',v:s.v})
+ const el=e.target.closest('.card')
+ if(!el||+el.dataset.j< -1)return
+ e.preventDefault()
+ const j=+el.dataset.j,c=+el.dataset.c
+ if(j===-1&&owns(p,c))return send({op:'touch',from:j,v:s.v})
+ touch={id:e.pointerId,x,y,j,c,k:+el.dataset.k,v:s.v,rev:p.rev,el}
+})
+onpointermove=e=>{
+ const a=touch
+ if(!a||a.id!==e.pointerId)return
+ if(!ghost&&Math.hypot(e.clientX-a.x,e.clientY-a.y)>7){
+  ghost=a.el.cloneNode(true);ghost.style.cssText='position:fixed;pointer-events:none;width:54px;opacity:.88;transform:translate(-50%,-50%)';document.body.append(ghost)
+ }
+ if(ghost){ghost.style.left=e.clientX+'px';ghost.style.top=e.clientY+'px'}
+}
+function cancel(){ghost?.remove();ghost=touch=null}
+onpointercancel=cancel
+onpointerup=e=>{
+ const a=touch
+ if(!a||a.id!==e.pointerId)return
+ const drag=!!ghost;cancel()
+ if(drag){
+  const col=document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-col]')
+  if(col)move(a,+col.dataset.col)
+ }else{
+  lastTap={...a,t:performance.now()}
+  move(a,-2)
+ }
+}
+sync()
+if(parent!==window){
+ const ch=new MessageChannel()
+ ch.port1.onmessage=({data})=>{
+  if(data.linked){cancel();lastTap=null;port=ch.port1;s=null;render();port.postMessage({});return}
+  if(data.error){$('note').textContent='再接続中…';prev='';return}
+  if(data.key!==key){cancel();lastTap=null;prev=''}
+  ;({key,state:s,waiting}=data)
+  offset=s?s.time-Date.now():0;render()
+ }
+ parent.postMessage('fast-card:ready','*',[ch.port2])
+}
+setInterval(()=>{if(port){port.postMessage({});render()}else sync()},150)
+setInterval(()=>{if(!port)bot(local,Date.now())},1050)
+</script></html>
