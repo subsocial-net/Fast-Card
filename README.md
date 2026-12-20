@@ -6,6 +6,10 @@
 
 ## Subsocial 運営向け
 
+β版のアプリトピックでは「体験版URLを設定」に通常URLを保存。リンクだけの状態から起動するには、運営側で対象トピック、URL、審査した固定コミットを一致させて index.html をパッケージ登録し、有効な承認が必要です。単体はCPU練習です。ops/operators-public-beta の sink-four-v1 は4Ball専用です。Fast Cardに付与しないでください。コメント参加と対人戦は別途専用アダプターの実装が必要です。
+
+### 専用アダプターの参考実装（本体未導入）
+
 トピック登録用URLは https://github.com/subsocial-net/Fast-Card 。ホスト側への登録が必要です。Pages不要。固定コミットをレビューして fast-card.json と subsocial.mjs をホストに同梱。閲覧権限を確認し matches(url) で照合後 mount(container,url,reviewedJSON,request) を呼び、離脱時は戻り値の関数を実行。投稿URLからコードを取得しないこと。request省略でCPU練習。
 
 対戦は engine.mjs と service.mjs を信頼済みサーバーに同梱し、トピックごとに単一プロセスで service() を1個保持。保存済み新着コメントのみ comment(memberId,commentId,本文) に渡す。s は15秒でCPU補充、sc は即CPU、sh は2人待ち、c は取消。試合中は観戦。次戦は終了後に再応募。
