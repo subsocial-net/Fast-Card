@@ -7,28 +7,24 @@ export function mount(container,url,reviewed,request){
  frame.setAttribute('sandbox','allow-scripts')
  frame.referrerPolicy='no-referrer'
  frame.style.cssText='display:block;border:0;width:100%;height:min(90vh,840px)'
- let port,busy=false,closed=false
- const queue=[]
- function connect(e){
-  if(port||e.source!==frame.contentWindow||e.origin!=='null'||e.data!=='fast-card:ready'||!e.ports[0])return
-  port=e.ports[0]
-  port.onmessage=async({data})=>{
-   if(!data||typeof data!=='object')return
-   if(busy&&(!data.action||queue.length>=8))return
-   queue.push(data)
-   if(busy)return
-   busy=true
-   while(queue.length&&!closed){
-    const {key,action}=queue.shift()
-    try{port.postMessage(await request({key,action}))}
-    catch{port.postMessage({error:true})}
-   }
-   busy=false
+ // The local adapter mirrors the production Relay v1 envelope.
+ if(location.origin!=='https://subsocial.net'||!request)throw Error('Use index.html directly for offline practice')
+ let port
+ frame.onload=()=>{
+  port?.close()
+  const ch=new MessageChannel()
+  port=ch.port1
+  const active=port
+  active.onmessage=async({data:m})=>{
+   if(!m||typeof m.requestId!=='string'||!['state','event'].includes(m.action))return
+   try{
+    const result=await request(m.action==='event'?{key:m.data.match,action:m.data}:{})
+    active.postMessage({requestId:m.requestId,match:result.key,state:result.state,waiting:result.waiting})
+   }catch{active.postMessage({requestId:m.requestId,error:true})}
   }
-  port.postMessage({linked:true})
+  frame.contentWindow.postMessage('subsocial:topic-relay:v1','*',[ch.port2])
  }
- if(request)window.addEventListener('message',connect)
  frame.srcdoc=reviewed.html
  container.replaceChildren(frame)
- return ()=>{closed=true;window.removeEventListener('message',connect);port?.close();frame.remove()}
+ return ()=>{frame.onload=null;port?.close();frame.remove()}
 }

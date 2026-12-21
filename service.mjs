@@ -18,12 +18,12 @@ export function service(){
   const t=Date.now()
   tick(t)
   if(!id||!cid||seen.has(cid)||g?.result===null||typeof body!=='string')return
-  const cmd=body.trim().toLowerCase()
-  if(!['s','sh','sc','c'].includes(cmd))return
+  const cmd=body
+  if(!['s','sh','c'].includes(cmd))return
   seen.add(cid)
   if(seen.size>4096)seen.delete(seen.values().next().value)
   queue=queue.filter(q=>q.id!==id)
-  if(cmd!=='c')queue.push({id,deadline:cmd==='sh'?Infinity:t+(cmd==='s'?15000:0)})
+  if(cmd!=='c')queue.push({id,deadline:cmd==='sh'?Infinity:t})
   tick(t)
  }
  function request(id,data={}){

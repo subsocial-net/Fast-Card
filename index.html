@@ -117,7 +117,7 @@ const label=c=>' A23456789TJQK'[rank(c)].replace('T','10')+marks[suit(c)]
 const card=(c,j,k)=>`<div class="card ${suit(c)%2?'red':''}" data-j="${j}" data-k="${k}" data-c="${c}"><span>${label(c)}</span><i>${marks[suit(c)]}</i></div>`
 const columns=(p,other)=>'<div class="row">'+p.cols.map((a,j)=>`<div class="col" ${other?'':'data-col='+j}>${a.map((c,k)=>card(c,other?-3:j,k)).join('')}</div>`).join('')+'</div>'
 const score=p=>p.f.reduce((a,b)=>a+b)
-let local=game(Date.now()),s,port,key,waiting,offset=0,prev='',touch,lastTap,ghost,ctx
+let local=parent===window?game(Date.now()):null,s,port,key,waiting,offset=0,prev='',touch,lastTap,ghost,ctx
 function sound(bad){
  try{ctx??=new AudioContext();const o=ctx.createOscillator(),a=ctx.createGain()
  o.type=bad?'sawtooth':'sine';o.frequency.value=bad?122:720
@@ -126,14 +126,14 @@ function sound(bad){
 }
 function render(){
  const t=Date.now()+offset
- if(!s){$('lock').innerHTML='';$('board').innerHTML='';prev='';$('note').textContent=waiting?'対戦相手を待っています • c で取消':'コメントで s 参加 ／ sc CPU戦 ／ sh 対人戦';return}
+ if(!s){$('lock').innerHTML='';$('board').innerHTML='';prev='';$('note').textContent=waiting?'対戦相手を待っています • c で取消':'コメントで s 即参加（CPU可） ／ sh 対人待ち ／ c 取消';return}
  const p=s.players[Math.max(0,s.me)],q=s.players[s.me===1?0:1]
  const sec=Math.max(0,Math.ceil((s.end-t)/1000))
  $('clock').textContent=[Math.floor(sec/60),sec%60].map(x=>String(x).padStart(2,'0')).join(':')
  const frozen=p.lock>t&&s.me>=0&&s.result===null
  if(frozen&&!$('lock').textContent)sound(true)
  $('lock').innerHTML=frozen?'<strong>お手つき！ '+((p.lock-t)/1000).toFixed(1)+'</strong>':''
- const sig=[key,s.v,p.rev,q.rev,s.me,s.result,q.lock>t,t<s.next].join('/')
+ const sig=[key,waiting,s.v,p.rev,q.rev,s.me,s.result,q.lock>t,t<s.next].join('/')
  if(prev===sig)return
  prev=sig
  $('board').innerHTML=`<div class="line">${port?'PLAYER '+(s.me===1?1:2):'CPU'}　${q.lock>t?'お手つき':''}<div>${q.f.map((r,i)=>marks[i]+('–A23456789TJQK'[r].replace('T','10'))).join('　')}　 ${score(q)}/52</div></div>
@@ -141,8 +141,8 @@ function render(){
  <div id="mid"><div id="deck" class="slot" style="opacity:${t<s.next?.55:1}"><em>${s.left}</em></div><div class="slot" id="face">${s.card?card(s.card,-1,0):'＋'}</div><div></div>
  ${p.f.map((r,i)=>'<div class="slot">'+(r?card(i*16+r,-3,0):marks[i])+'</div>').join('')}</div>
  <div class="line">${s.me<0?'PLAYER 1':'YOU'} <b>${score(p)} / 52</b></div>${columns(p,false)}`
- $('note').innerHTML=s.result===null?(s.me<0?'観戦中':'タップで移動　•　ダブルタップで組札へ'):
- (s.result===2?'引き分け':s.me<0?'PLAYER '+(s.result+1)+' WIN':s.result===s.me?'勝利！':'敗北')+(port?'　コメントで再参加':'　<button id="again">もう一度</button>')
+ $('note').innerHTML=waiting?'対人待ち • s で即参加 ／ c で取消':s.result===null?(s.me<0?'観戦中 • s 即参加 ／ sh 対人待ち':'タップで移動　•　ダブルタップで組札へ'):
+ (s.result===2?'引き分け':s.me<0?'PLAYER '+(s.result+1)+' WIN':s.result===s.me?'勝利！':'敗北')+(port?'　s 即参加 ／ sh 対人待ち':'　<button id="again">もう一度</button>')
 }
 document.addEventListener('click',e=>{
  if(e.target.id==='rules')$('help').showModal()
@@ -152,7 +152,7 @@ document.addEventListener('click',e=>{
 function restart(){local=game(Date.now());prev='';lastTap=null;sync()}
 function sync(){s=view(local,0,Date.now());render()}
 function send(action){
- if(port)port.postMessage({key,action})
+ if(port)enqueue(action)
  else{if(play(local,0,action,Date.now()))sound(false);sync()}
 }
 function move(a,to){send({op:'move',from:a.j,at:a.k,v:a.v,rev:a.rev,to})}
@@ -196,18 +196,65 @@ onpointerup=e=>{
   move(a,-2)
  }
 }
-sync()
-if(parent!==window){
- const ch=new MessageChannel()
- ch.port1.onmessage=({data})=>{
-  if(data.linked){cancel();lastTap=null;port=ch.port1;s=null;render();port.postMessage({});return}
-  if(data.error){$('note').textContent='再接続中…';prev='';return}
-  if(data.key!==key){cancel();lastTap=null;prev=''}
-  ;({key,state:s,waiting}=data)
-  offset=s?s.time-Date.now():0;render()
- }
- parent.postMessage('fast-card:ready','*',[ch.port2])
+// Subsocial Topic Relay v1. Only the parent consumes authenticated comments.
+const pendingMoves=[]
+let serial=0,inFlight=null,earliest=0,pollAt=0
+function enqueue(action){
+ if(!key||!s||s.me<0||pendingMoves.length>=6)return
+ pendingMoves.push({...action,match:key})
+ pump()
 }
-setInterval(()=>{if(port){port.postMessage({});render()}else sync()},150)
-setInterval(()=>{if(!port)bot(local,Date.now())},1050)
+function failRelay(message){
+ pendingMoves.length=0
+ inFlight=null
+ pollAt=Date.now()+1200
+ prev=''
+ $('note').textContent=message
+}
+function pump(){
+ const now=Date.now()
+ if(!port||document.hidden)return
+ if(inFlight){
+  if(now-inFlight.sent>5500)failRelay('通信を再確認中…')
+  return
+ }
+ if(now<earliest||(!pendingMoves.length&&now<pollAt))return
+ const data=pendingMoves.shift(),requestId=String(++serial)
+ inFlight={requestId,sent:now}
+ earliest=now+410
+ port.postMessage(data?{action:'event',data,requestId}:{action:'state',requestId})
+}
+function receive({data}){
+ if(!inFlight||data?.requestId!==inFlight.requestId)return
+ if(data.error||typeof data.waiting!=='boolean'||!('state' in data)){
+  failRelay(data.status===404?'承認版と接続設定を確認してください':'対戦サーバーに再接続中…')
+  return
+ }
+ inFlight=null
+ if(data.match!==key){
+  cancel();lastTap=null;prev='';pendingMoves.length=0
+ }
+ key=data.match;s=data.state;waiting=data.waiting
+ offset=s?s.time-Date.now():0
+ pollAt=Date.now()+(s&&s.result===null?380:850)
+ render()
+}
+if(parent===window){
+ sync()
+ setInterval(sync,150)
+ setInterval(()=>bot(local,Date.now()),1050)
+}else{
+ $('note').textContent='Subsocialに接続中…'
+ window.addEventListener('message',e=>{
+  if(e.source!==parent||e.origin!=='https://subsocial.net'||
+     e.data!=='subsocial:topic-relay:v1'||e.ports.length!==1)return
+  port?.close()
+  port=e.ports[0];port.onmessage=receive
+  cancel();lastTap=null;prev='';pendingMoves.length=0
+  inFlight=null;earliest=pollAt=0;key=s=null
+  pump()
+ })
+ setTimeout(()=>{if(!port)$('note').textContent='対戦API未接続 • トピックの通信許可を確認してください'},5500)
+ setInterval(()=>{if(port){pump();if(s&&prev)render()}},60)
+}
 </script></html>
